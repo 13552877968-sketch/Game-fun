@@ -556,6 +556,14 @@ canvas {
     transform: scale(0.92);
 }
 
+/* 草稿模式按钮激活 */
+.active-draft {
+    background: #f39c12 !important;
+    border-color: #f39c12 !important;
+    color: #000 !important;
+    font-weight: 700;
+}
+
 .num-btn.erase {
     width: auto;
     padding: 0 16px;
@@ -614,36 +622,26 @@ canvas {
 </style>
 </head>
 <body>
-    <!-- 游戏中心主页 -->
     <div id="hub-page" class="page active">
         <div class="hub-container">
             <header class="hub-header">
                 <h1 class="hub-title">🎮 游戏中心</h1>
                 <p class="hub-subtitle">选择一个游戏，开始玩耍吧！</p>
             </header>
-            <div id="game-cards" class="game-cards">
-                <!-- 动态生成游戏卡片 -->
-            </div>
+            <div id="game-cards" class="game-cards"></div>
             <footer class="hub-footer">
                 <p>数据管理与智能分析 · 大作业</p>
             </footer>
         </div>
     </div>
-
-    <!-- 游戏页面 -->
     <div id="game-page" class="page">
         <nav class="game-nav">
-            <button id="btn-back" class="btn-back" title="返回主页">
-                ← 返回
-            </button>
+            <button id="btn-back" class="btn-back" title="返回主页">← 返回</button>
             <span id="game-title" class="game-title"></span>
             <span class="nav-spacer"></span>
         </nav>
-        <div id="game-container" class="game-container">
-            <!-- 动态加载游戏内容 -->
-        </div>
+        <div id="game-container" class="game-container"></div>
     </div>
-
     <script>
 /**
  * 游戏路由器 —— 管理游戏注册和页面切换
@@ -1328,6 +1326,8 @@ window.SudokuGame = (function () {
             this.difficulty = 'medium';
             this.errorCount = 0;
             this.hintsUsed = 0;
+            this.draftMode = false;  // 草稿模式开关
+            this.drafts = [];         // 9×9 草稿，每个格一个 Set
 
             // Canvas
             this.canvas = document.createElement('canvas');
@@ -1414,6 +1414,23 @@ window.SudokuGame = (function () {
             `;
             btnRow.querySelector('#btn-hint').addEventListener('click', () => this.giveHint());
             btnRow.querySelector('#btn-new-sudoku').addEventListener('click', () => this.newGame());
+
+            // 草稿模式按钮
+            const draftBtn = document.createElement('button');
+            draftBtn.className = 'btn btn-secondary btn-small';
+            draftBtn.id = 'btn-draft';
+            draftBtn.textContent = '✏️ 草稿';
+            draftBtn.addEventListener('click', () => {
+                this.draftMode = !this.draftMode;
+                if (this.draftMode) {
+                    draftBtn.classList.add('active-draft');
+                    draftBtn.textContent = '✏️ 草稿 (开)';
+                } else {
+                    draftBtn.classList.remove('active-draft');
+                    draftBtn.textContent = '✏️ 草稿';
+                }
+            });
+            btnRow.appendChild(draftBtn);
 
             wrapper.appendChild(this.infoBar);
             wrapper.appendChild(canvasWrapper);
@@ -1524,6 +1541,7 @@ window.SudokuGame = (function () {
             this.conflicts = new Set();
             this.errorCount = 0;
             this.hintsUsed = 0;
+            this.drafts = Array.from({length:9}, () => Array.from({length:9}, () => new Set()));
             this.stopTimer();
             this.timer = 0;
             this.updateDisplay();
@@ -1536,15 +1554,30 @@ window.SudokuGame = (function () {
             // 固定格不可修改
             if (this.puzzle[this.selectedRow][this.selectedCol] !== 0) return;
 
-            const oldVal = this.board[this.selectedRow][this.selectedCol];
+            const r = this.selectedRow, c = this.selectedCol;
 
+            // 草稿模式：切换候选数
+            if (this.draftMode && num !== 0) {
+                if (this.board[r][c] !== 0) return; // 已填数字的格不写草稿
+                if (this.drafts[r][c].has(num)) {
+                    this.drafts[r][c].delete(num);
+                } else {
+                    this.drafts[r][c].add(num);
+                }
+                this.draw();
+                return;
+            }
+
+            // 正常模式：填入/擦除数字
             if (num === 0) {
-                this.board[this.selectedRow][this.selectedCol] = 0;
+                this.board[r][c] = 0;
+                this.drafts[r][c].clear(); // 清空草稿
             } else {
-                if (num !== this.solution[this.selectedRow][this.selectedCol]) {
+                if (num !== this.solution[r][c]) {
                     this.errorCount++;
                 }
-                this.board[this.selectedRow][this.selectedCol] = num;
+                this.board[r][c] = num;
+                this.drafts[r][c].clear(); // 填入数字后清空草稿
             }
 
             // 更新冲突
@@ -1772,6 +1805,28 @@ window.SudokuGame = (function () {
                     }
 
                     ctx.fillText(val.toString(), cx, cy);
+                }
+            }
+
+            // 草稿小字
+            ctx.font = '12px "PingFang SC", "Microsoft YaHei", sans-serif';
+            ctx.fillStyle = '#888';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const subSZ = CELL / 3;
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < 9; c++) {
+                    if (this.board[r][c] !== 0) continue;
+                    if (!this.drafts[r] || !this.drafts[r][c]) continue;
+                    const drafts = this.drafts[r][c];
+                    if (drafts.size === 0) continue;
+                    const cellX = c * CELL;
+                    const cellY = r * CELL;
+                    for (const d of drafts) {
+                        const sx = cellX + ((d - 1) % 3) * subSZ + subSZ / 2;
+                        const sy = cellY + Math.floor((d - 1) / 3) * subSZ + subSZ / 2;
+                        ctx.fillText(d.toString(), sx, sy);
+                    }
                 }
             }
 
